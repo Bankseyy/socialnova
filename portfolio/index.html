@@ -150,6 +150,39 @@ main{padding:44px 0 80px}
 }
 .poster img{position:relative;z-index:1;width:100%;height:100%;object-fit:cover;display:block;transition:transform .4s ease}
 .card:hover .poster img{transform:scale(1.03)}
+.poster-open{position:absolute;inset:0;padding:0;border:0;background:transparent;color:#fff;cursor:zoom-in}
+.poster-open:focus-visible{outline:3px solid white;outline-offset:-5px}
+.poster-count{position:absolute;z-index:2;right:12px;bottom:12px;padding:7px 11px;border-radius:5px;background:#101114e8;font:500 12px Inter,sans-serif}
+.art-gallery{width:min(1100px,calc(100% - 32px));max-height:calc(100% - 24px);margin:auto;border:1px solid #4a4c52;border-radius:12px;padding:16px 20px;color:#fff;background:#101114;overflow:auto}
+.art-gallery::backdrop{background:#08090bed}
+.gallery-head,.gallery-controls{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.gallery-head h2{font-size:clamp(15px,3vw,21px);margin:0}
+.art-gallery button{font:inherit;color:inherit;cursor:pointer}
+.gallery-control{background:#24262b;border:1px solid #54565e;border-radius:6px;padding:8px 13px;min-height:40px}
+.gallery-control:hover{background:#393b42}
+.art-gallery button:focus-visible{outline:2px solid white;outline-offset:3px}
+.gallery-stage{position:relative;isolation:isolate;display:grid;place-items:center;height:min(66dvh,650px);min-height:210px;touch-action:pan-y}
+.gallery-frame{display:grid;place-items:center;width:min(53%,560px);height:93%;min-height:0;grid-area:1/1}
+.gallery-frame img{width:100%;height:100%;min-height:0;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none}
+.gallery-active{z-index:5}
+.gallery-active img{filter:drop-shadow(0 10px 25px #000a)}
+.gallery-wing{border:0;padding:0;background:transparent;transform:translateX(var(--shift)) rotate(var(--angle)) scale(var(--scale));opacity:var(--fade);z-index:var(--layer);transition:opacity .2s}
+.gallery-wing:hover,.gallery-wing:focus-visible{opacity:1}
+.gallery-wing img{pointer-events:none;filter:drop-shadow(0 6px 14px #0009)}
+.gallery-stage.fan-opening .gallery-wing{animation:gallery-fan .42s cubic-bezier(.2,.65,.25,1) both}
+@keyframes gallery-fan{from{transform:translateX(0) rotate(0) scale(.85);opacity:0}}
+.gallery-controls{justify-content:center}
+.gallery-position{min-width:85px;text-align:center;color:#e5e5e8;font-size:13px}
+@media(max-width:640px){
+  .art-gallery{width:calc(100% - 18px);padding:12px}
+  .gallery-stage{height:min(65dvh,590px)}
+  .gallery-frame{width:100%;height:94%}
+  .gallery-wing{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .gallery-stage.fan-opening .gallery-wing{animation:none}
+  .gallery-wing{transition:none}
+}
 .poster .fallback{
   position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;
   font-family:'Anton',sans-serif;font-size:56px;color:var(--line);
@@ -336,6 +369,19 @@ main{padding:44px 0 80px}
   </div>
 </main>
 
+<dialog class="art-gallery" id="art-gallery" aria-labelledby="gallery-title">
+  <div class="gallery-head">
+    <h2 id="gallery-title"></h2>
+    <button class="gallery-control" type="button" id="gallery-close" autofocus>Close</button>
+  </div>
+  <div class="gallery-stage" id="gallery-stage"></div>
+  <div class="gallery-controls">
+    <button class="gallery-control" id="gallery-prev" type="button" aria-label="Previous graphic">←</button>
+    <span class="gallery-position" id="gallery-position" aria-live="polite"></span>
+    <button class="gallery-control" id="gallery-next" type="button" aria-label="Next graphic">→</button>
+  </div>
+</dialog>
+
 <div id="lightbox" role="dialog" aria-modal="true">
   <button class="lb-close" type="button">Close ✕</button>
   <div class="lb-title"></div>
@@ -397,7 +443,7 @@ function parseCSV(text){
 function buildData(rows){
   const header = rows[0].map(h => h.trim().toUpperCase());
   const col = name => header.indexOf(name);
-  const iT = col('TEMPLATE'), iI = col('IMAGE'),
+  const iT = col('TEMPLATE'), iI = col('IMAGE'), iG = col('GALLERY IMAGES'),
         iP = col('POST TITLE'), iU = col('URL'),
         iR = col('REACTIONS'), iC = col('COMMENTS'), iS = col('SHARES');
 
@@ -406,10 +452,20 @@ function buildData(rows){
     const name = (r[iT] || '').trim();
     if (!name) return;
     if (!groups.has(name)){
-      groups.set(name, { template: name, image: (r[iI] || '').trim(), posts: [] });
+      groups.set(name, { template: name, image: (r[iI] || '').trim(), gallery: [], posts: [] });
     }
     const t = groups.get(name);
     if (!t.image && r[iI]) t.image = r[iI].trim();
+    if (r[iG]) {
+      try {
+        const images = JSON.parse(r[iG]);
+        if (Array.isArray(images)) {
+          t.gallery = images.filter(path => typeof path === 'string' && path.startsWith('images/')).slice(0, 24);
+        }
+      } catch {
+        // A malformed gallery should not hide the existing card or its links.
+      }
+    }
     if ((r[iP] || '').trim()){
       t.posts.push({
         title: r[iP].trim(),
@@ -446,6 +502,10 @@ function renderCards(data, container){
     card.className = 'card';
 
     const initials = t.template.split(' ').map(w=>w[0]).join('').slice(0,3);
+    const images = [...new Set([t.image, ...t.gallery].filter(Boolean))];
+    const cover = t.image
+      ? "<img src='" + escapeHTML(safeURL(t.image)) + "' alt='" + escapeHTML(t.template) + " example' onerror=\"this.remove()\" loading='lazy'>"
+      : '';
     const postsHtml = t.posts.map(p =>
       "<div class='post'>" +
         "<a href='" + escapeHTML(safeURL(p.url)) + "' target='_blank' rel='noopener'>" + escapeHTML(p.title) + "</a>" +
@@ -460,17 +520,127 @@ function renderCards(data, container){
     card.innerHTML =
       "<div class='poster'>" +
         "<div class='fallback'>" + escapeHTML(initials) + "</div>" +
-        (t.image ? "<img src='" + escapeHTML(safeURL(t.image)) + "' alt='" + escapeHTML(t.template) + " example' onerror=\"this.remove()\" loading='lazy'>" : "") +
+        (t.image && images.length > 1
+          ? "<button type='button' class='poster-open' aria-haspopup='dialog' aria-label='" +
+            escapeHTML('View ' + images.length + ' graphics for ' + t.template) + "'>" +
+            cover + "<span class='poster-count'>View " + images.length + " graphics</span></button>"
+          : cover) +
       "</div>" +
       "<div class='card-body'>" +
         "<div class='tname'>" + escapeHTML(t.template) + "</div>" +
         "<div class='posts'>" + postsHtml + "</div>" +
       "</div>";
 
+    card.querySelector('.poster-open')?.addEventListener('click', event => {
+      openArtGallery(t.template, images, event.currentTarget);
+    });
     container.appendChild(card);
   });
   revealCards(container);
 }
+
+const artGallery = document.getElementById('art-gallery');
+const galleryStage = document.getElementById('gallery-stage');
+const galleryTitle = document.getElementById('gallery-title');
+const galleryPosition = document.getElementById('gallery-position');
+let galleryImages = [];
+let galleryIndex = 0;
+let galleryOpener;
+let galleryTouch;
+
+function openArtGallery(title, images, opener) {
+  galleryImages = images;
+  galleryIndex = 0;
+  galleryOpener = opener;
+  galleryTitle.textContent = title;
+  renderGallery();
+  artGallery.showModal();
+  galleryStage.classList.add('fan-opening');
+}
+
+function galleryImage(index, decorative = false) {
+  const image = document.createElement('img');
+  image.src = safeURL(galleryImages[index]);
+  image.alt = decorative ? '' : galleryTitle.textContent + ' — graphic ' + (index + 1);
+  image.decoding = 'async';
+  image.draggable = false;
+  return image;
+}
+
+function renderGallery() {
+  galleryStage.replaceChildren();
+  const active = document.createElement('div');
+  active.className = 'gallery-frame gallery-active';
+  active.append(galleryImage(galleryIndex));
+  galleryStage.append(active);
+
+  const neighbours = [...new Set([galleryIndex + 1, galleryIndex - 1, galleryIndex + 2, galleryIndex - 2]
+    .map(index => (index + galleryImages.length) % galleryImages.length))]
+    .filter(index => index !== galleryIndex);
+  neighbours.forEach((index, position) => {
+    const side = position % 2 === 0 ? 1 : -1;
+    const depth = Math.floor(position / 2);
+    const wing = document.createElement('button');
+    wing.type = 'button';
+    wing.className = 'gallery-frame gallery-wing';
+    wing.setAttribute('aria-label', 'Show graphic ' + (index + 1));
+    wing.style.setProperty('--shift', side * (43 + 17 * depth) + '%');
+    wing.style.setProperty('--angle', side * (10 + 6 * depth) + 'deg');
+    wing.style.setProperty('--scale', 0.83 - 0.12 * depth);
+    wing.style.setProperty('--fade', 0.85 - 0.17 * depth);
+    wing.style.setProperty('--layer', 3 - depth);
+    wing.append(galleryImage(index, true));
+    wing.addEventListener('click', () => {
+      showGalleryImage(index);
+      document.getElementById('gallery-next').focus();
+    });
+    galleryStage.append(wing);
+  });
+  galleryPosition.textContent = (galleryIndex + 1) + ' of ' + galleryImages.length;
+}
+
+function showGalleryImage(index) {
+  galleryStage.classList.remove('fan-opening');
+  galleryIndex = (index + galleryImages.length) % galleryImages.length;
+  renderGallery();
+}
+
+document.getElementById('gallery-close').onclick = () => artGallery.close();
+document.getElementById('gallery-prev').onclick = () => showGalleryImage(galleryIndex - 1);
+document.getElementById('gallery-next').onclick = () => showGalleryImage(galleryIndex + 1);
+artGallery.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  showGalleryImage(galleryIndex + (event.key === 'ArrowRight' ? 1 : -1));
+});
+artGallery.addEventListener('click', event => {
+  if (event.target !== artGallery) return;
+  const bounds = artGallery.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom) artGallery.close();
+});
+artGallery.addEventListener('close', () => {
+  galleryStage.classList.remove('fan-opening');
+  galleryStage.replaceChildren();
+  galleryOpener?.focus({preventScroll: true});
+  galleryTouch = null;
+});
+galleryStage.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' && event.isPrimary) {
+    galleryTouch = {x: event.clientX, y: event.clientY};
+    galleryStage.setPointerCapture(event.pointerId);
+  }
+});
+galleryStage.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'touch' || !event.isPrimary || !galleryTouch) return;
+  const dx = event.clientX - galleryTouch.x;
+  const dy = event.clientY - galleryTouch.y;
+  galleryTouch = null;
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+    showGalleryImage(galleryIndex + (dx < 0 ? 1 : -1));
+  }
+});
+galleryStage.addEventListener('pointercancel', () => { galleryTouch = null; });
 
 function loadCardCSV(file, containerId, emptyMessage){
   const container = document.getElementById(containerId);
